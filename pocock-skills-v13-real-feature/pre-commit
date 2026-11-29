@@ -1,0 +1,3 @@
+#!/bin/sh
+# Typecheck, lint (ESLint + glossary terms) and tests before every commit.
+exec pnpm check
