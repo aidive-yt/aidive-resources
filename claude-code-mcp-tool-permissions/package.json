@@ -1,0 +1,16 @@
+{
+  "name": "billing-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mcp:v1": "node mcp/server-v1.mjs",
+    "mcp:v2": "node mcp/server-v2.mjs",
+    "reset": "node data/seed.mjs",
+    "test:wrong-user": "bash test/wrong-user.sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "express": "^5.1.0",
+    "zod": "^3.25.0"
+  }
+}

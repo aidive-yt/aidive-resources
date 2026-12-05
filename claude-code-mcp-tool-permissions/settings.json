@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "deny": [
+      "mcp__billing__delete_*",
+      "mcp__billing__refund_*",
+      "mcp__billing__update_*",
+      "mcp__billing__create_*",
+      "mcp__billing__export_*"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__billing__(create|update)_invoice",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/limit-invoice-amount.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
