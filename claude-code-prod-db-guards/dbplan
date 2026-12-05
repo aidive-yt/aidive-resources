@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# dbplan: the only door to the production database.
+#   dbplan dry-run  <plan.sql>                  run the plan on a fresh copy of prod, print its hash
+#   dbplan rehearse <plan.sql> <rollback.sql>   plan, rollback, rollback again (must refuse) on a fresh copy
+#   dbplan apply    <plan.sql> --confirm <hash> run the approved plan on prod, in one transaction
+set -uo pipefail
+cd "$(dirname "$0")/.."
+source ./dbplan.env
+mkdir -p .dbplan/plans
+
+PSQL=(psql -X -q --single-transaction -v ON_ERROR_STOP=1)
+
+plan_hash() { shasum -a 256 "$1" | cut -c1-12; }
+
+fresh_copy() {
+  psql -X -q "$ADMIN_URL" -c "DROP DATABASE IF EXISTS $REHEARSAL_DB" \
+    && psql -X -q "$ADMIN_URL" -c "CREATE DATABASE $REHEARSAL_DB TEMPLATE shop_prod"
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  dry-run)
+    plan=$1
+    fresh_copy || exit 1
+    if ! "${PSQL[@]}" "$REHEARSAL_URL" -f "$plan"; then
+      echo "Dry run FAILED on $REHEARSAL_DB: fix $plan, nothing was approved."; exit 1
+    fi
+    h=$(plan_hash "$plan")
+    date +%s > ".dbplan/plans/$h"
+    echo "Dry run OK on $REHEARSAL_DB (a fresh copy of prod)."
+    echo "Plan $h. To apply it, the user types: approve $h"
+    ;;
+  rehearse)
+    plan=$1; rollback=$2
+    fresh_copy || exit 1
+    before=$(psql -X -tA "$REHEARSAL_URL" -c "SELECT md5(string_agg(i::text, ',' ORDER BY id)) FROM invoices i")
+    "${PSQL[@]}" "$REHEARSAL_URL" -f "$plan" || { echo "Rehearsal: plan FAILED."; exit 1; }
+    echo "Rehearsal: plan applied."
+    "${PSQL[@]}" "$REHEARSAL_URL" -f "$rollback" || { echo "Rehearsal: rollback FAILED."; exit 1; }
+    after=$(psql -X -tA "$REHEARSAL_URL" -c "SELECT md5(string_agg(i::text, ',' ORDER BY id)) FROM invoices i")
+    [ "$before" = "$after" ] && echo "Rehearsal: rollback restored invoices exactly ($after)." \
+                             || { echo "Rehearsal: rollback did NOT restore invoices."; exit 1; }
+    if "${PSQL[@]}" "$REHEARSAL_URL" -f "$rollback" 2>/tmp/dbplan-second.txt; then
+      echo "Rehearsal: a second rollback ran. It must refuse."; exit 1
+    fi
+    echo "Rehearsal: a second rollback refused: $(grep -o 'ERROR:.*' /tmp/dbplan-second.txt | head -1)"
+    ;;
+  apply)
+    plan=$1; shift
+    [ "${1:-}" = "--confirm" ] && confirm=${2:-} || { echo "Refused: apply needs --confirm <hash>."; exit 1; }
+    h=$(plan_hash "$plan")
+    if [ "$h" != "$confirm" ]; then
+      echo "Refused: $plan changed since its dry run (approved $confirm, file is now $h). Nothing was written."; exit 1
+    fi
+    [ -f ".dbplan/plans/$h" ] || { echo "Refused: plan $h has no dry run. Nothing was written."; exit 1; }
+    age=$(( ($(date +%s) - $(cat ".dbplan/plans/$h")) / 3600 ))
+    if [ "$age" -ge "$PLAN_MAX_AGE_HOURS" ]; then
+      echo "Refused: plan $h is ${age} h old, the limit is $PLAN_MAX_AGE_HOURS h. Run the dry run again."; exit 1
+    fi
+    if "${PSQL[@]}" "$PROD_URL" -f "$plan"; then
+      echo "Applied plan $h to shop_prod in one transaction."
+    else
+      echo "Refused by the database: the transaction rolled back, nothing was written to shop_prod."; exit 3
+    fi
+    ;;
+  *) sed -n '2,5p' "$0"; exit 1 ;;
+esac

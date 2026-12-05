@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./dbplan.env)",
+      "Bash(psql *shop_prod*)",
+      "Bash(pg_dump *shop_prod*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/prod_guard.py\"" }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/approve.py\"" }]
+      }
+    ]
+  }
+}
